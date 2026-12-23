@@ -1,0 +1,119 @@
+x-app: &app
+  build: .
+  image: bus-stream-pipeline
+  environment: &app-env
+    STUDENT_ID: "${STUDENT_ID:-M2026200685}"
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    KAFKA_TOPIC: bus-speeds
+    KAFKA_PARTITIONS: "4"
+    POSTGRES_HOST: postgres
+    POSTGRES_DB: buses
+    POSTGRES_USER: buses
+    POSTGRES_PASSWORD_FILE: /run/pipeline-secrets/postgres_password
+    SEED: "${SEED:-42}"
+    REPLAY_SPEED: "${REPLAY_SPEED:-60}"
+    LATE_RATE: "${LATE_RATE:-0.08}"
+    EXPIRED_SHARE: "${EXPIRED_SHARE:-0.3}"
+    MALFORMED_RATE: "${MALFORMED_RATE:-0.02}"
+    DURATION_MINUTES: "${DURATION_MINUTES:-60}"
+    REPROCESS: "${REPROCESS:-false}"
+  volumes:
+    - replay_data:/app/data
+    - db_secret:/run/pipeline-secrets:ro
+
+services:
+  secret-init:
+    image: postgres:16-alpine
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        test -s /secrets/postgres_password ||
+        (head -c 32 /dev/urandom | sha256sum | cut -c1-48 > /secrets/postgres_password
+        && chmod 444 /secrets/postgres_password)
+    volumes:
+      - db_secret:/secrets
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: buses
+      POSTGRES_USER: buses
+      POSTGRES_PASSWORD_FILE: /run/pipeline-secrets/postgres_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - db_secret:/run/pipeline-secrets:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "buses", "-d", "buses"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    depends_on:
+      secret-init:
+        condition: service_completed_successfully
+
+  kafka:
+    image: apache/kafka:3.9.1
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 15s
+
+  migrate:
+    <<: *app
+    command: ["python", "-m", "pipeline.migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  producer:
+    <<: *app
+    command: ["python", "-m", "pipeline.producer"]
+    healthcheck: &app-health
+      test: ["CMD", "python", "-m", "pipeline.health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      kafka:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  consumer:
+    <<: *app
+    command: ["python", "-m", "pipeline.consumer"]
+    restart: unless-stopped
+    healthcheck: *app-health
+    depends_on:
+      kafka:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
+  kafka_data:
+  replay_data:
+  db_secret:
