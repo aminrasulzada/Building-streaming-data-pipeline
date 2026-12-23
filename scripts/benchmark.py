@@ -38,8 +38,6 @@ def main():
         consumer.handle = timed_handle
         consumer.poll = timed_poll
         consumer.run(stop_after=total)
-        # The last poll gets less than a full batch, so it waits for the whole poll
-        # timeout. The topic is empty then, so that wait is not consumer work.
         waited = last_poll["seconds"] if last_poll["size"] < settings.batch_size else 0.0
         elapsed = time.perf_counter() - first["at"] - waited
         consumer.kafka.close()
