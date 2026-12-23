@@ -54,7 +54,7 @@ What I would change to make it stronger:
 
 ## 5. Measurements
 
-On my laptop (Apple M5) the consumer processes about 100,000 events per second with a batch size of 1000 and about 57,000 with a batch size of 100. It is limited by the single Python process. The method, the machine and the time of each step are in the [README](README.md#measurements). The timers are in [`src/pipeline/consumer.py:112-120`](src/pipeline/consumer.py#L112-L120).
+On my laptop (Apple M5) the consumer processes about 100,000 events per second with a batch size of 1000 and about 57,000 with a batch size of 100. With batch size 1000 it is limited by the single Python process, which spends 56% of the time on validation and windowing. With batch size 100 the database write takes the most time (52%), because there are 10 times more transactions. The method, the machine and the time of each step are in the [README](README.md#measurements). The timers are in [`src/pipeline/consumer.py:112-120`](src/pipeline/consumer.py#L112-L120).
 
 ## 6. Verification
 
