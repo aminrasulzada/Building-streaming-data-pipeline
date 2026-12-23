@@ -124,12 +124,14 @@ Kafka delivery is at-least-once. For every batch, the consumer writes the result
 
 | | Batch size 1000 | Batch size 100 |
 |---|---|---|
-| Consumer throughput | about 45,000 events/s | about 30,000 events/s |
-| Validation, duplicate check, windowing | 43% | 34% |
-| Database write | 24% | 39% |
-| Kafka commit | 1% | 4% |
-| Reading from Kafka and other | 32% | 23% |
+| Consumer throughput | about 100,000 events/s | about 57,000 events/s |
+| Validation, duplicate check, windowing | 56% | 36% |
+| Database write | 37% | 52% |
+| Kafka commit | 3% | 10% |
+| Reading from Kafka and other | 3% | 2% |
 
-**How it was measured:** `scripts/benchmark.py` publishes 72,028 events without waiting and then measures the time from the first batch to the last commit. The batch size 1000 result was the same in three runs. The machine was a Linux container with 2 CPU cores, PostgreSQL 16 and the mock Kafka broker from librdkafka on the same machine. A real broker writes to disk and uses the network, so it can be slower.
+**How it was measured:** `scripts/benchmark.py` publishes 72,028 events without waiting and then measures the time from the first batch to the last commit. The last poll gets less than a full batch, so it waits 0.5 s for its timeout while the topic is already empty. The script does not count that wait. The second column was measured with `docker compose run --rm -e BATCH_SIZE=100 consumer python scripts/benchmark.py`. I ran each batch size three times. The results were 97,000 to 104,000 events/s with batch size 1000 and 56,300 to 57,000 events/s with batch size 100.
 
-**What limits it:** the consumer is one Python process, so it uses one CPU core. With large batches most time is spent in Python on parsing, validation and windowing. With small batches the database write becomes the biggest part, because there are more transactions. More consumers, up to 4, would help because the topic has 4 partitions.
+The machine was a laptop with an Apple M5 (4 performance and 6 efficiency cores) and 16 GB of memory. Docker ran in a Colima Linux VM with 4 CPUs and 6 GB of memory. PostgreSQL 16 and the Apache Kafka 3.9.1 broker from `docker-compose.yml` ran in containers in the same VM, so there was no real network between them.
+
+**What limits it:** the consumer is one Python process, so it uses one CPU core. With large batches most time is spent in Python on parsing, validation and windowing. With small batches the database write becomes the biggest part, because there are more transactions. Reading from Kafka takes very little time, because the broker is local and all events are already in the topic. More consumers, up to 4, would help because the topic has 4 partitions.
